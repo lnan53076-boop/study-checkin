@@ -1,9 +1,4 @@
-import BetterSqlite3 from 'better-sqlite3';
-import path from 'path';
-
-const DB_PATH = path.join(process.cwd(), 'data', 'study.db');
-
-let db: BetterSqlite3.Database;
+import { sql } from '@vercel/postgres';
 
 function getLocalDate(offsetDays: number = 0): string {
   const d = new Date();
@@ -11,113 +6,123 @@ function getLocalDate(offsetDays: number = 0): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-export function getDb(): BetterSqlite3.Database {
-  if (!db) {
-    db = new BetterSqlite3(DB_PATH);
-    db.pragma('journal_mode = WAL');
-    db.pragma('foreign_keys = ON');
-    initDb(db);
-  }
-  return db;
+let dbInitialized = false;
+
+export async function ensureDbInitialized() {
+  if (dbInitialized) return;
+  await initDb();
+  dbInitialized = true;
 }
 
-function initDb(db: BetterSqlite3.Database) {
-  db.exec(`
+export async function initDb() {
+  await sql`
     CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL UNIQUE,
+      id VARCHAR(36) PRIMARY KEY,
+      name VARCHAR(20) NOT NULL UNIQUE,
       avatar TEXT DEFAULT '',
       password TEXT NOT NULL,
       streak_count INTEGER DEFAULT 0,
       longest_streak INTEGER DEFAULT 0,
-      created_at TEXT DEFAULT (datetime('now', 'localtime'))
-    );
+      created_at TIMESTAMP DEFAULT NOW()
+    )
+  `;
 
+  await sql`
     CREATE TABLE IF NOT EXISTS checkins (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      date TEXT NOT NULL,
+      id VARCHAR(36) PRIMARY KEY,
+      user_id VARCHAR(36) NOT NULL,
+      date DATE NOT NULL,
       content TEXT DEFAULT '',
       duration INTEGER DEFAULT 0,
-      mood TEXT DEFAULT '',
-      created_at TEXT DEFAULT (datetime('now', 'localtime')),
+      mood VARCHAR(50) DEFAULT '',
+      created_at TIMESTAMP DEFAULT NOW(),
       FOREIGN KEY (user_id) REFERENCES users(id),
       UNIQUE(user_id, date)
-    );
-  `);
+    )
+  `;
 }
 
 // User operations
-export function createUser(id: string, name: string, password: string) {
-  return getDb().prepare(
-    'INSERT INTO users (id, name, password) VALUES (?, ?, ?)'
-  ).run(id, name, password);
+export async function createUser(id: string, name: string, password: string) {
+  await ensureDbInitialized();
+  return sql`INSERT INTO users (id, name, password) VALUES (${id}, ${name}, ${password})`;
 }
 
-export function getUserByName(name: string) {
-  return getDb().prepare('SELECT * FROM users WHERE name = ?').get(name) as DbUser | undefined;
+export async function getUserByName(name: string) {
+  await ensureDbInitialized();
+  const result = await sql`SELECT * FROM users WHERE name = ${name}`;
+  return result.rows[0] as DbUser | undefined;
 }
 
-export function getUserById(id: string) {
-  return getDb().prepare('SELECT * FROM users WHERE id = ?').get(id) as DbUser | undefined;
+export async function getUserById(id: string) {
+  await ensureDbInitialized();
+  const result = await sql`SELECT * FROM users WHERE id = ${id}`;
+  return result.rows[0] as DbUser | undefined;
 }
 
-export function getAllUsers() {
-  return getDb().prepare('SELECT id, name, avatar, streak_count, longest_streak, created_at FROM users ORDER BY streak_count DESC').all() as DbUserPublic[];
+export async function getAllUsers() {
+  await ensureDbInitialized();
+  const result = await sql`SELECT id, name, avatar, streak_count, longest_streak, created_at FROM users ORDER BY streak_count DESC`;
+  return result.rows as DbUserPublic[];
 }
 
 // Checkin operations
-export function createCheckin(id: string, userId: string, date: string, content: string, duration: number, mood: string) {
-  const db = getDb();
-  const existing = db.prepare('SELECT id FROM checkins WHERE user_id = ? AND date = ?').get(userId, date);
-  if (existing) {
+export async function createCheckin(id: string, userId: string, date: string, content: string, duration: number, mood: string) {
+  await ensureDbInitialized();
+
+  const existing = await sql`SELECT id FROM checkins WHERE user_id = ${userId} AND date = ${date}`;
+  if (existing.rows.length > 0) {
     throw new Error('already_checked_in');
   }
 
-  const result = db.prepare(
-    'INSERT INTO checkins (id, user_id, date, content, duration, mood) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run(id, userId, date, content, duration, mood);
+  const result = await sql`
+    INSERT INTO checkins (id, user_id, date, content, duration, mood)
+    VALUES (${id}, ${userId}, ${date}, ${content}, ${duration}, ${mood})
+  `;
 
-  updateStreak(userId, date);
+  await updateStreak(userId, date);
 
   return result;
 }
 
-export function getTodayCheckin(userId: string) {
+export async function getTodayCheckin(userId: string) {
+  await ensureDbInitialized();
   const today = getLocalDate();
-  return getDb().prepare('SELECT * FROM checkins WHERE user_id = ? AND date = ?').get(userId, today) as DbCheckin | undefined;
+  const result = await sql`SELECT * FROM checkins WHERE user_id = ${userId} AND date = ${today}`;
+  return result.rows[0] as DbCheckin | undefined;
 }
 
-export function getCheckinsByMonth(userId: string, year: number, month: number) {
+export async function getCheckinsByMonth(userId: string, year: number, month: number) {
+  await ensureDbInitialized();
   const prefix = `${year}-${String(month).padStart(2, '0')}`;
-  return getDb().prepare(
-    "SELECT * FROM checkins WHERE user_id = ? AND date LIKE ? || '%' ORDER BY date"
-  ).all(userId, prefix) as DbCheckin[];
+  const result = await sql`
+    SELECT * FROM checkins WHERE user_id = ${userId} AND date::text LIKE ${prefix + '%'} ORDER BY date
+  `;
+  return result.rows as DbCheckin[];
 }
 
-export function getRecentCheckins(limit: number = 20) {
-  return getDb().prepare(`
+export async function getRecentCheckins(limit: number = 20) {
+  await ensureDbInitialized();
+  const result = await sql`
     SELECT c.*, u.name as user_name, u.avatar as user_avatar
     FROM checkins c
     JOIN users u ON c.user_id = u.id
     ORDER BY c.created_at DESC
-    LIMIT ?
-  `).all(limit) as (DbCheckin & { user_name: string; user_avatar: string })[];
+    LIMIT ${limit}
+  `;
+  return result.rows as (DbCheckin & { user_name: string; user_avatar: string })[];
 }
 
-function updateStreak(userId: string, todayDate: string) {
-  const db = getDb();
+async function updateStreak(userId: string, todayDate: string) {
   const yesterday = getLocalDate(-1);
 
-  const yesterdayCheckin = db.prepare(
-    'SELECT id FROM checkins WHERE user_id = ? AND date = ?'
-  ).get(userId, yesterday);
+  const yesterdayCheckin = await sql`SELECT id FROM checkins WHERE user_id = ${userId} AND date = ${yesterday}`;
 
-  const user = getUserById(userId);
+  const user = await getUserById(userId);
   if (!user) return;
 
   let newStreak: number;
-  if (yesterdayCheckin) {
+  if (yesterdayCheckin.rows.length > 0) {
     newStreak = user.streak_count + 1;
   } else {
     newStreak = 1;
@@ -125,20 +130,18 @@ function updateStreak(userId: string, todayDate: string) {
 
   const newLongest = Math.max(user.longest_streak, newStreak);
 
-  db.prepare(
-    'UPDATE users SET streak_count = ?, longest_streak = ? WHERE id = ?'
-  ).run(newStreak, newLongest, userId);
+  await sql`UPDATE users SET streak_count = ${newStreak}, longest_streak = ${newLongest} WHERE id = ${userId}`;
 }
 
-export function getUserStats(userId: string) {
-  const db = getDb();
-  const total = db.prepare('SELECT COUNT(*) as count FROM checkins WHERE user_id = ?').get(userId) as { count: number };
-  const totalDuration = db.prepare('SELECT COALESCE(SUM(duration), 0) as total FROM checkins WHERE user_id = ?').get(userId) as { total: number };
-  const user = getUserById(userId);
+export async function getUserStats(userId: string) {
+  await ensureDbInitialized();
+  const totalResult = await sql`SELECT COUNT(*) as count FROM checkins WHERE user_id = ${userId}`;
+  const totalDurationResult = await sql`SELECT COALESCE(SUM(duration), 0) as total FROM checkins WHERE user_id = ${userId}`;
+  const user = await getUserById(userId);
 
   return {
-    totalCheckins: total.count,
-    totalMinutes: totalDuration.total,
+    totalCheckins: Number(totalResult.rows[0].count),
+    totalMinutes: Number(totalDurationResult.rows[0].total),
     currentStreak: user?.streak_count || 0,
     longestStreak: user?.longest_streak || 0,
   };

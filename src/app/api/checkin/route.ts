@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
     })();
 
     const id = uuid();
-    createCheckin(id, user.id, today, content || '', duration || 0, mood || '');
+    await createCheckin(id, user.id, today, content || '', duration || 0, mood || '');
 
     return NextResponse.json({ ok: true, id });
   } catch (e: any) {
@@ -38,6 +38,6 @@ export async function GET(req: NextRequest) {
   const year = parseInt(searchParams.get('year') || String(new Date().getFullYear()));
   const month = parseInt(searchParams.get('month') || String(new Date().getMonth() + 1));
 
-  const checkins = getCheckinsByMonth(user.id, year, month);
+  const checkins = await getCheckinsByMonth(user.id, year, month);
   return NextResponse.json({ checkins });
 }

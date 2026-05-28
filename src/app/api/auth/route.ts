@@ -14,7 +14,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: '昵称不能超过20个字符' }, { status: 400 });
     }
 
-    const existing = getUserByName(name);
+    const existing = await getUserByName(name);
     if (existing) {
       if (existing.password !== password) {
         return NextResponse.json({ error: '密码错误' }, { status: 401 });
@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
     }
 
     const id = uuid();
-    createUser(id, name, password);
+    await createUser(id, name, password);
 
     return NextResponse.json(
       { user: { id, name } },

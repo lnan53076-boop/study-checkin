@@ -8,7 +8,7 @@ export async function getCurrentUser() {
   const userId = cookieStore.get(SESSION_COOKIE)?.value;
   if (!userId) return null;
 
-  const user = getUserById(userId);
+  const user = await getUserById(userId);
   if (!user) return null;
 
   const { password: _, ...safeUser } = user;

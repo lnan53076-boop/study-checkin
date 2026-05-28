@@ -8,6 +8,6 @@ export async function GET() {
     return NextResponse.json({ error: '请先登录' }, { status: 401 });
   }
 
-  const checkin = getTodayCheckin(user.id);
+  const checkin = await getTodayCheckin(user.id);
   return NextResponse.json({ checkin });
 }
